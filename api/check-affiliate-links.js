@@ -1523,29 +1523,62 @@ async function handleAutoSyncLinks(req, res) {
     let items = Array.isArray(expiredFlashItems) ? [...expiredFlashItems] : [];
     const remainingLimit = limit - items.length;
 
-    // 2. Complementa a fila com os produtos ativos atualizados há mais tempo (fila rotativa)
+    // 2. Complementa a fila com produtos ativos (80%) e pausados (20%) para reativação automática
     if (remainingLimit > 0) {
-      const dbRes = await fetch(`${SUPABASE_URL}/rest/v1/fast_affiliate_products?select=*&is_active=eq.true&order=updated_at.asc&limit=${remainingLimit}`, {
-        headers: {
-          'apikey': SUPABASE_KEY,
-          'Authorization': `Bearer ${SUPABASE_KEY}`
-        }
-      });
+      const existingIds = new Set(items.map(x => x.id));
+      const pausedQuota = Math.max(3, Math.floor(remainingLimit * 0.2));
+      let pausedFetched = 0;
 
-      if (dbRes.ok) {
-        const roundRobinItems = await dbRes.json();
-        const existingIds = new Set(items.map(x => x.id));
-        for (const it of roundRobinItems) {
-          if (!existingIds.has(it.id)) items.push(it);
+      // 2a. Busca produtos pausados há mais tempo sem checagem para ver se voltaram ao estoque
+      try {
+        const pausedRes = await fetch(`${SUPABASE_URL}/rest/v1/fast_affiliate_products?select=*&is_active=eq.false&order=updated_at.asc&limit=${pausedQuota}`, {
+          headers: {
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`
+          }
+        });
+        if (pausedRes.ok) {
+          const pausedItems = await pausedRes.json();
+          for (const it of pausedItems) {
+            if (!existingIds.has(it.id)) {
+              items.push(it);
+              existingIds.add(it.id);
+              pausedFetched++;
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[AutoSync] Erro ao buscar itens pausados para reativação:', e.message);
+      }
+
+      // 2b. Preenche o restante da cota com os produtos ativos atualizados há mais tempo
+      const activeQuota = Math.max(0, remainingLimit - pausedFetched);
+      if (activeQuota > 0) {
+        const dbRes = await fetch(`${SUPABASE_URL}/rest/v1/fast_affiliate_products?select=*&is_active=eq.true&order=updated_at.asc&limit=${activeQuota}`, {
+          headers: {
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`
+          }
+        });
+
+        if (dbRes.ok) {
+          const roundRobinItems = await dbRes.json();
+          for (const it of roundRobinItems) {
+            if (!existingIds.has(it.id)) {
+              items.push(it);
+              existingIds.add(it.id);
+            }
+          }
         }
       }
     }
 
     if (!Array.isArray(items) || items.length === 0) {
-      return res.status(200).json({ success: true, message: 'Nenhum produto ativo para verificar.', total_checked: 0 });
+      return res.status(200).json({ success: true, message: 'Nenhum produto para verificar.', total_checked: 0 });
     }
 
     let pausedCount = 0;
+    let reactivatedCount = 0;
     let priceUpdatedCount = 0;
     let unchangedCount = 0;
     let errorCount = 0;
@@ -1556,6 +1589,7 @@ async function handleAutoSyncLinks(req, res) {
     await Promise.all(items.map(async (item) => {
       try {
         const details = await fetchProductDetails(item.affiliate_url);
+        const wasPaused = item.is_active === false;
         
         if (details.is_active === false) {
           // Pausado ou esgotado na loja de origem
@@ -1568,8 +1602,66 @@ async function handleAutoSyncLinks(req, res) {
             },
             body: JSON.stringify({ is_active: false, updated_at: new Date().toISOString() })
           });
-          pausedCount++;
-          updates.push({ id: item.id, title: item.title, action: 'paused', reason: 'Pausado/Esgotado' });
+          if (wasPaused) {
+            unchangedCount++;
+          } else {
+            pausedCount++;
+            updates.push({ id: item.id, title: item.title, action: 'paused', reason: 'Pausado/Esgotado' });
+          }
+        } else if (wasPaused) {
+          // Produto estava pausado! Só reativa se conseguiu ler um preço válido (> 0)
+          const newNum = parsePrice(details.price_display);
+          if (newNum > 0) {
+            const patchPayload = {
+              is_active: true,
+              price_display: details.price_display,
+              updated_at: new Date().toISOString()
+            };
+            if (details.original_price && parsePrice(details.original_price) > newNum) {
+              patchPayload.original_price = details.original_price;
+              const pct = Math.round(((parsePrice(details.original_price) - newNum) / parsePrice(details.original_price)) * 100);
+              patchPayload.discount_tag = details.discount_tag || (pct > 0 ? `${pct}% OFF` : null);
+            } else {
+              if (item.original_price && parsePrice(item.original_price) <= newNum) {
+                patchPayload.original_price = null;
+              }
+              if (details.discount_tag) patchPayload.discount_tag = details.discount_tag;
+            }
+            if (details.coupon_code) patchPayload.coupon_code = details.coupon_code;
+            if (details.is_prime !== undefined) patchPayload.is_prime = details.is_prime;
+            if (details.is_imported !== undefined) patchPayload.is_imported = details.is_imported;
+
+            await fetch(`${SUPABASE_URL}/rest/v1/fast_affiliate_products?id=eq.${item.id}`, {
+              method: 'PATCH',
+              headers: {
+                'apikey': SUPABASE_KEY,
+                'Authorization': `Bearer ${SUPABASE_KEY}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify(patchPayload)
+            });
+
+            reactivatedCount++;
+            updates.push({
+              id: item.id,
+              title: item.title,
+              action: 'reactivated',
+              old_price: item.price_display,
+              new_price: details.price_display
+            });
+          } else {
+            // Sem preço confiável (bloqueio/timeout temporário): mantém pausado e atualiza fila
+            await fetch(`${SUPABASE_URL}/rest/v1/fast_affiliate_products?id=eq.${item.id}`, {
+              method: 'PATCH',
+              headers: {
+                'apikey': SUPABASE_KEY,
+                'Authorization': `Bearer ${SUPABASE_KEY}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({ updated_at: new Date().toISOString() })
+            });
+            unchangedCount++;
+          }
         } else {
           const patchPayload = { updated_at: new Date().toISOString() };
           let hasPriceChange = false;
@@ -1721,12 +1813,13 @@ async function handleAutoSyncLinks(req, res) {
       }
     }
 
-    console.log(`[AutoSync Affiliate Links] Lote concluído: ${items.length} verificados | ${priceUpdatedCount} preços atualizados | ${priceDropAlertsSent} alertas de queda enviados`);
+    console.log(`[AutoSync Affiliate Links] Lote concluído: ${items.length} verificados | ${reactivatedCount} reativados | ${priceUpdatedCount} preços atualizados | ${priceDropAlertsSent} alertas de queda enviados`);
 
     return res.status(200).json({
       success: true,
-      message: `✅ Lote verificado com sucesso (${items.length} links). Preços atualizados: ${priceUpdatedCount} | Quedas enviadas (máx 2): ${priceDropAlertsSent} | Pausados: ${pausedCount} | Inalterados: ${unchangedCount}`,
+      message: `✅ Lote verificado com sucesso (${items.length} links). Reativados: ${reactivatedCount} | Preços atualizados: ${priceUpdatedCount} | Quedas enviadas (máx 2): ${priceDropAlertsSent} | Pausados: ${pausedCount} | Inalterados: ${unchangedCount}`,
       total_checked: items.length,
+      reactivated_count: reactivatedCount,
       price_updated_count: priceUpdatedCount,
       price_drop_alerts_sent: priceDropAlertsSent,
       paused_count: pausedCount,
