@@ -208,6 +208,23 @@ window.CheckoutModule = {
                 effectiveMin = calcMin;
             }
 
+            // Evita min > max (ex: após 17:30 não há mais horário para hoje -> libera agendamento futuro)
+            if (effectiveMin > '18:00') {
+                const dateInput = document.getElementById('orderDate');
+                const minDateInfo = window.getMinOrderDate ? window.getMinOrderDate(window.cart) : null;
+                const nextDate = (minDateInfo && minDateInfo.minDate > todayStr)
+                    ? minDateInfo.minDate
+                    : window.formatYYYYMMDD(new Date(brasilia.getTime() + 24 * 60 * 60 * 1000));
+                if (dateInput) {
+                    dateInput.min = nextDate;
+                    dateInput.value = nextDate;
+                }
+                timeInput.min = '08:00';
+                timeInput.max = '18:00';
+                if (hint) hint.textContent = '⏰ Pedidos para hoje encerrados. Retirada agendada: das 08:00 às 18:00';
+                return;
+            }
+
             timeInput.min = effectiveMin;
             timeInput.max = '18:00';
 

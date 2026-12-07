@@ -7,6 +7,14 @@
 window.users = [];
 
 window.seedDefaultUsers = async function () {
+    // Na vitrine pública (fast.html), não tentar gravar/ler fast_users como anônimo (evita erro HTTP 401 RLS)
+    const isPublicStorefront = typeof window !== 'undefined' &&
+        window.location &&
+        !window.location.pathname.includes('admin');
+    if (isPublicStorefront) {
+        return;
+    }
+
     try {
         // Try to load from Supabase first
         if (window.supabaseClient) {

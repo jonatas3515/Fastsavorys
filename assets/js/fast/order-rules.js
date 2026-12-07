@@ -292,8 +292,10 @@ window.getMinOrderDate = function (cartItems = window.cart) {
     const today = window.formatYYYYMMDD(brasilia);
     const tomorrow = window.formatYYYYMMDD(new Date(brasilia.getTime() + 24 * 60 * 60 * 1000));
     const afterTomorrow = window.formatYYYYMMDD(new Date(brasilia.getTime() + 48 * 60 * 60 * 1000));
+    const todayIsSunday = brasilia.getDay() === 0;
+    const closedToday = Boolean(window.storeClosedToday);
 
-    // Regra 0: Pedidos do mesmo dia desabilitados pelo administrador
+    // Regra 0: Pedidos do mesmo dia desabilitados pelo administrador ou loja fechada hoje (ex: Domingo)
     if (window.storeConfig && window.storeConfig.same_day_orders_enabled === false) {
         return {
             minDate: tomorrow,
@@ -342,7 +344,7 @@ window.getMinOrderDate = function (cartItems = window.cart) {
     // Regra 3: Apenas Salgados
     // "Agora se for apenas salgados pode aceitar pedidos feitos até as 21h."
     // - Para amanhã (D+1): pedidos aceitos até as 21h do dia anterior. Após as 21h, pula para D+2!
-    // - Para hoje (mesmo dia): liberado das 16h às 18h. Se já passou das 18h, encerra para hoje e permite agendar para amanhã até as 21h.
+    // - Para hoje (mesmo dia): liberado das 16h às 18h (exceto Domingo/loja fechada). Se já passou das 18h, encerra para hoje e permite agendar para amanhã até as 21h.
     const cutoffSalgadosNextDay = 21 * 60; // 21:00
     const cutoffSameDay = 18 * 60; // 18:00
 
@@ -351,6 +353,16 @@ window.getMinOrderDate = function (cartItems = window.cart) {
         return {
             minDate: afterTomorrow,
             reason: `🥟 Pedidos de salgados para o dia seguinte são aceitos até as 21h. Pedidos após as 21h ficam para ${d}/${m}/${y}.`,
+            canOrderToday: false
+        };
+    }
+
+    if (todayIsSunday || closedToday) {
+        return {
+            minDate: tomorrow,
+            reason: todayIsSunday
+                ? '🌴 Hoje estamos descansando! Agende sua encomenda a partir de amanhã (pedidos até as 21h).'
+                : '🔴 Loja fechada hoje. Agende sua encomenda a partir de amanhã (pedidos até as 21h).',
             canOrderToday: false
         };
     }
@@ -663,6 +675,19 @@ window.updateOrderRulesUI = function () {
 
             deliveryWarning.innerHTML = `🚫 <strong>Atenção:</strong> Os produtos "${boloGrandeItems}" estão disponíveis apenas para <strong>RETIRADA NA LOJA</strong>. Não oferecemos entrega para bolos grandes, kits festa ou vulcão. (Vulcão Mini e Bolo no Pote podem ser entregues!)`;
             deliveryWarning.classList.remove('hidden');
+        }
+    } else if (window.storeConfig && window.storeConfig.delivery_enabled === false) {
+        // Entregas globalmente pausadas no Admin — nunca re-habilitar o radio
+        if (deliveryRadio) {
+            deliveryRadio.disabled = true;
+            deliveryRadio.checked = false;
+            deliveryRadio.parentElement?.classList.add('opacity-50', 'cursor-not-allowed');
+        }
+        if (retiradaRadio) {
+            retiradaRadio.checked = true;
+        }
+        if (deliveryWarning) {
+            deliveryWarning.classList.add('hidden');
         }
     } else {
         // Habilita entrega e esconde aviso

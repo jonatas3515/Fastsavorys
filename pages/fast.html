@@ -1142,7 +1142,7 @@
         <button id="cancelCheckout"
           class="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-800 py-2 rounded-lg font-medium">Cancelar</button>
         <button id="confirmOrder"
-          class="flex-1 bg-rose-600 hover:bg-rose-700 text-black py-2 rounded-lg font-medium">Confirmar
+          class="flex-1 bg-rose-600 hover:bg-rose-700 text-white py-2 rounded-lg font-semibold">Confirmar
           Pedido</button>
       </div>
     </div>
@@ -2790,7 +2790,11 @@
             e.target.classList.add('bg-purple-500', 'text-white');
             e.target.classList.remove('bg-purple-200', 'text-purple-900');
           }
-          loadFilteredProducts(filter);
+          if (typeof window.renderFilteredProducts === 'function') {
+            window.renderFilteredProducts(filter);
+          } else if (typeof window.loadProductsPublic === 'function') {
+            window.loadProductsPublic();
+          }
         } else {
           // Deactivate filter - show all
           loadProductsPublic();
@@ -3140,22 +3144,34 @@
       // Sempre mostrar os campos de data/horário para agendamento
       dateBox.classList.remove('hidden');
 
+      // Atualiza regras e data mínima oficial usando OrderRules
+      const minDateInfo = (typeof window.getMinOrderDate === 'function')
+        ? window.getMinOrderDate(cart)
+        : { minDate: getMinEncomendaDateYYYYMMDD(), reason: '' };
+
       if (!open) {
         // Loja fechada: encomenda obrigatória
         deliveryTitle.textContent = 'Fazer Encomenda';
         encomendaWarn.classList.remove('hidden');
-        const minDate = getMinEncomendaDateYYYYMMDD();
-        orderDateInput.min = minDate;
-        if (orderDateInput.value && orderDateInput.value < minDate) orderDateInput.value = minDate;
-        if (orderTimeHint) orderTimeHint.textContent = 'Informe o horário exato da entrega/retirada.';
+        orderDateInput.min = minDateInfo.minDate;
+        if (!orderDateInput.value || orderDateInput.value < minDateInfo.minDate) {
+          orderDateInput.value = minDateInfo.minDate;
+        }
+        if (orderTimeHint) orderTimeHint.textContent = minDateInfo.reason || 'Informe o horário exato da entrega/retirada.';
       } else {
-        // Loja aberta: agendamento opcional
+        // Loja aberta: permite hoje ou dias futuros respeitando regras do carrinho
         deliveryTitle.textContent = 'Entrega';
         encomendaWarn.classList.add('hidden');
-        // Permitir agendar para hoje ou dias futuros
-        const today = formatYYYYMMDD(getBrasiliaDate());
-        orderDateInput.min = today;
-        if (orderTimeHint) orderTimeHint.textContent = 'Escolha a data e horário desejado para entrega/retirada.';
+        orderDateInput.min = minDateInfo.minDate;
+        if (!orderDateInput.value || orderDateInput.value < minDateInfo.minDate) {
+          orderDateInput.value = minDateInfo.minDate;
+        }
+        if (orderTimeHint) orderTimeHint.textContent = minDateInfo.reason || 'Escolha a data e horário desejado para entrega/retirada.';
+      }
+
+      // Sincroniza UI de regras (caixa azul, bloqueios de entrega, etc.)
+      if (typeof window.updateOrderRulesUI === 'function') {
+        window.updateOrderRulesUI();
       }
 
       try {

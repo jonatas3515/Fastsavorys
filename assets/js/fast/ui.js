@@ -586,6 +586,7 @@ window.copyFastProductShareLink = function () {
 // Exports
 window.renderProducts = renderProducts;
 window.renderFilteredProducts = renderFilteredProducts;
+window.loadFilteredProducts = renderFilteredProducts;
 window.createProductCard = createProductCard; // Expose if needed elsewhere
 window.showToast = showToast;
 window.showInlineMessage = showInlineMessage;

@@ -131,6 +131,8 @@ window.CustomerModule = {
         this.currentClient = client;
 
         // Fill Name
+        const nameBox = document.getElementById('customerNameBox');
+        if (nameBox) nameBox.classList.remove('hidden');
         const nameInput = document.getElementById('customerName');
         if (nameInput) {
             nameInput.value = client.name || '';
@@ -162,6 +164,9 @@ window.CustomerModule = {
     handleNewClient: function () {
         this.currentClient = null;
         window.currentSelectedClient = null;
+
+        const nameBox = document.getElementById('customerNameBox');
+        if (nameBox) nameBox.classList.remove('hidden');
 
         // Reset Name (or keep what user typed?)
         // Better to NOT clear name if user typed it first, but usually phone comes first.
