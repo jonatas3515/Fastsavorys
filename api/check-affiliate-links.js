@@ -414,11 +414,17 @@ function extractProductPriceAndStatus(html, platform = 'mercadolivre') {
 
   } else {
     // Mercado Livre - Multi-layer High Precision Engine
+    // IMPORTANTE: Remove <script> e <style> antes de checar textos de pausa,
+    // pois o Mercado Livre embute dicionários i18n ("Publicación pausada":[null,"Anúncio pausado"]) em TODA página ativa!
+    const visibleMlHtml = html
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<style[\s\S]*?<\/style>/gi, '');
+
     if (
-      html.includes('Anúncio pausado') ||
-      html.includes('Este anúncio foi pausado') ||
-      html.includes('Publicação finalizada') ||
-      html.includes('Produto esgotado')
+      visibleMlHtml.includes('Anúncio pausado') ||
+      visibleMlHtml.includes('Este anúncio foi pausado') ||
+      visibleMlHtml.includes('Publicação finalizada') ||
+      visibleMlHtml.includes('Produto esgotado')
     ) {
       isPaused = true;
     }
